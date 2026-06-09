@@ -30,6 +30,10 @@ import { useRecordingTimer } from "./hooks/useRecordingTimer";
 import { useWebcamPreviewOverlay } from "./hooks/useWebcamPreviewOverlay";
 import styles from "./LaunchWindow.module.css";
 import { CountdownPopover } from "./popovers/CountdownPopover";
+import { QualityPopover } from "./popovers/QualityPopover";
+import { getQualityConfig } from "./recordingQuality";
+import { getShapeConfig } from "./webcamShape";
+import { useSoundEffects } from "../../hooks/useSoundEffects";
 import {
 	LaunchPopoverCoordinatorProvider,
 	useLaunchPopoverCoordinator,
@@ -55,6 +59,14 @@ export function LaunchWindow() {
 function LaunchWindowContent() {
 	const t = useScopedT("launch");
 	const { openId, requestClose, requestOpen } = useLaunchPopoverCoordinator();
+	const { clickVolume, setClickVolume, playClickSound } = useSoundEffects();
+
+	// updateRecordingWebcamStreamRef is needed so useScreenRecorder can call it
+	// without adding it to its dependency array (it's set after the overlay hook runs).
+	const updateRecordingWebcamStreamRef = useRef<((stream: MediaStream | null) => void) | null>(null);
+	// getPreviewStreamRef lets useScreenRecorder borrow the preview stream for recording
+	// (avoids opening a second simultaneous camera stream which causes short recordings on macOS).
+	const getPreviewStreamRef = useRef<(() => MediaStream | null) | null>(null);
 
 	const {
 		recording,
@@ -77,8 +89,15 @@ function LaunchWindowContent() {
 		setWebcamDeviceId,
 		countdownDelay,
 		setCountdownDelay,
+		recordingQuality,
+		setRecordingQuality,
 		preparePermissions,
-	} = useScreenRecorder();
+	} = useScreenRecorder({
+		onRecordingWebcamStreamReady: (stream) => updateRecordingWebcamStreamRef.current?.(stream),
+		onRecordingStarted: playClickSound,
+		onRecordingStopped: playClickSound,
+		getWebcamPreviewStream: () => getPreviewStreamRef.current?.() ?? null,
+	});
 
 	const { elapsed, formatTime } = useRecordingTimer(recording, paused);
 	const hudContentRef = useRef<HTMLDivElement>(null);
@@ -134,6 +153,8 @@ function LaunchWindowContent() {
 	const {
 		showFloatingWebcamPreview,
 		setShowFloatingWebcamPreview,
+		webcamShape,
+		handleSetWebcamShape,
 		showRecordingWebcamPreview,
 		webcamPreviewOffset,
 		recordingWebcamPreviewContainerRef,
@@ -144,6 +165,8 @@ function LaunchWindowContent() {
 		handleWebcamPreviewPointerUp,
 		setWebcamPreviewNode,
 		setRecordingWebcamPreviewNode,
+		getPreviewStream,
+		updateRecordingWebcamStream,
 	} = useWebcamPreviewOverlay({
 		webcamEnabled,
 		webcamDeviceId,
@@ -151,6 +174,12 @@ function LaunchWindowContent() {
 		webcamPopoverOpen: openId === "webcam",
 		hudOverlayMousePassthroughSupported,
 	});
+
+	// Keep refs in sync so useScreenRecorder callbacks can reach them
+	updateRecordingWebcamStreamRef.current = updateRecordingWebcamStream;
+	getPreviewStreamRef.current = getPreviewStream;
+
+	const shapeConfig = getShapeConfig(webcamShape);
 
 	const {
 		recordingHudOffset,
@@ -297,6 +326,8 @@ function LaunchWindowContent() {
 					setSelectedVideoDeviceId(deviceId);
 					setWebcamDeviceId(deviceId);
 				}}
+				webcamShape={webcamShape}
+				onSetWebcamShape={handleSetWebcamShape}
 				trigger={
 					<Button
 						variant="ghost"
@@ -314,6 +345,24 @@ function LaunchWindowContent() {
 						) : (
 							<VideoCameraSlashIcon size={18} />
 						)}
+					</Button>
+				}
+			/>
+
+			<QualityPopover
+				quality={recordingQuality}
+				onSelectQuality={setRecordingQuality}
+				trigger={
+					<Button
+						variant="ghost"
+						size="sm"
+						iconSize="sm"
+						disabled={recording}
+						title="Recording Quality"
+						className={`${styles.electronNoDrag} text-[11px] font-medium px-2 h-7`}
+					>
+						{getQualityConfig(recordingQuality).emoji}{" "}
+						{getQualityConfig(recordingQuality).label}
 					</Button>
 				}
 			/>
@@ -386,6 +435,9 @@ function LaunchWindowContent() {
 					});
 				}}
 				appVersion={appVersion}
+				clickVolume={clickVolume}
+				onSetClickVolume={setClickVolume}
+				onPlayClickPreview={playClickSound}
 				trigger={
 					<Button variant="ghost" size="icon" iconSize="lg" title={t("recording.more")}>
 						<DotsThreeVerticalIcon size={18} />
@@ -517,6 +569,9 @@ function LaunchWindowContent() {
 								title={t("recording.webcam")}
 								style={{
 									transform: `translate(${webcamPreviewOffset.x}px, ${webcamPreviewOffset.y}px)`,
+									borderRadius: shapeConfig.borderRadius,
+									width: shapeConfig.width,
+									height: shapeConfig.height,
 								}}
 								onMouseEnter={handleHudMouseEnter}
 								onMouseLeave={handleHudMouseLeave}

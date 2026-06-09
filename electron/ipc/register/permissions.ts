@@ -1,4 +1,4 @@
-import { ipcMain, shell, systemPreferences } from "electron";
+import { desktopCapturer, ipcMain, shell, systemPreferences } from "electron";
 import { getMacPrivacySettingsUrl } from "../utils";
 
 export function registerPermissionHandlers() {
@@ -55,6 +55,28 @@ export function registerPermissionHandlers() {
       console.error('Failed to get screen recording permission status:', error)
       return { success: false, status: 'unknown', error: String(error) }
     }
+  })
+
+  ipcMain.handle('request-screen-recording-permission', async () => {
+    if (process.platform !== 'darwin') {
+      return { success: true, status: 'granted' }
+    }
+
+    const before = systemPreferences.getMediaAccessStatus('screen')
+    if (before === 'granted') {
+      return { success: true, status: 'granted' }
+    }
+
+    // Trigger the native macOS permission prompt via desktopCapturer
+    if (before === 'not-determined') {
+      try {
+        await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } })
+      } catch {
+        // Permission denied or other error — fall through to return current status
+      }
+    }
+
+    return { success: true, status: systemPreferences.getMediaAccessStatus('screen') }
   })
 
   ipcMain.handle('open-screen-recording-preferences', async () => {

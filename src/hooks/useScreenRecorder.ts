@@ -8,19 +8,29 @@ import {
 	selectRecordingMimeType,
 	selectWebcamRecordingMimeType,
 } from "./recordingMimeType";
+import {
+	type RecordingQualityPreset,
+	getQualityConfig,
+	loadQualityPreset,
+	saveQualityPreset,
+} from "../components/launch/recordingQuality";
 
-const TARGET_FRAME_RATE = 60;
-const TARGET_WIDTH = 3840;
-const TARGET_HEIGHT = 2160;
-const FOUR_K_PIXELS = TARGET_WIDTH * TARGET_HEIGHT;
+const TARGET_FRAME_RATE = 120;
+const TARGET_WIDTH = 7680;
+const TARGET_HEIGHT = 4320;
+const EIGHT_K_PIXELS = TARGET_WIDTH * TARGET_HEIGHT;
+const FOUR_K_WIDTH = 3840;
+const FOUR_K_HEIGHT = 2160;
+const FOUR_K_PIXELS = FOUR_K_WIDTH * FOUR_K_HEIGHT;
 const QHD_WIDTH = 2560;
 const QHD_HEIGHT = 1440;
 const QHD_PIXELS = QHD_WIDTH * QHD_HEIGHT;
-const BITRATE_4K = 45_000_000;
-const BITRATE_QHD = 28_000_000;
-const BITRATE_BASE = 18_000_000;
+const BITRATE_8K = 120_000_000;
+const BITRATE_4K = 80_000_000;
+const BITRATE_QHD = 50_000_000;
+const BITRATE_BASE = 35_000_000;
 const HIGH_FRAME_RATE_THRESHOLD = 60;
-const HIGH_FRAME_RATE_BOOST = 1.7;
+const HIGH_FRAME_RATE_BOOST = 1.8;
 const DEFAULT_WIDTH = 1920;
 const DEFAULT_HEIGHT = 1080;
 const CODEC_ALIGNMENT = 2;
@@ -29,13 +39,13 @@ const BITS_PER_MEGABIT = 1_000_000;
 const MIN_FRAME_RATE = 30;
 const CHROME_MEDIA_SOURCE = "desktop";
 const RECORDING_FILE_PREFIX = "recording-";
-const AUDIO_BITRATE_VOICE = 128_000;
-const AUDIO_BITRATE_SYSTEM = 192_000;
+const AUDIO_BITRATE_VOICE = 256_000;
+const AUDIO_BITRATE_SYSTEM = 320_000;
 const MIC_GAIN_BOOST = 1.4;
-const WEBCAM_BITRATE = 8_000_000;
-const WEBCAM_WIDTH = 1280;
-const WEBCAM_HEIGHT = 720;
-const WEBCAM_FRAME_RATE = 30;
+const WEBCAM_BITRATE = 16_000_000;
+const WEBCAM_WIDTH = 1920;
+const WEBCAM_HEIGHT = 1080;
+const WEBCAM_FRAME_RATE = 60;
 const WEBCAM_SUFFIX = "-webcam";
 const MICROPHONE_FALLBACK_ERROR_TOAST_ID = "recording-microphone-fallback-error";
 const MICROPHONE_SIDECAR_ERROR_TOAST_ID = "recording-microphone-sidecar-error";
@@ -149,6 +159,8 @@ type UseScreenRecorderReturn = {
 	setWebcamDeviceId: (deviceId: string | undefined) => void;
 	countdownDelay: number;
 	setCountdownDelay: (delay: number) => void;
+	recordingQuality: RecordingQualityPreset;
+	setRecordingQuality: (quality: RecordingQualityPreset) => void;
 };
 
 function getErrorMessage(error: unknown) {
@@ -319,7 +331,13 @@ async function createAudioInputDeviceSnapshot(): Promise<
 	return audioInputs.length > 0 ? audioInputs : null;
 }
 
-export function useScreenRecorder(): UseScreenRecorderReturn {
+export function useScreenRecorder(opts?: {
+	onRecordingWebcamStreamReady?: (stream: MediaStream | null) => void;
+	onRecordingStarted?: () => void;
+	onRecordingStopped?: () => void;
+	/** Return the live preview stream so we can record from it instead of opening a second camera stream */
+	getWebcamPreviewStream?: () => MediaStream | null;
+}): UseScreenRecorderReturn {
 	const [recording, setRecording] = useState(false);
 	const [paused, setPaused] = useState(false);
 	const [starting, setStarting] = useState(false);
@@ -332,12 +350,16 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const [webcamEnabled, setWebcamEnabled] = useState(false);
 	const [webcamDeviceId, setWebcamDeviceId] = useState<string | undefined>(undefined);
 	const [countdownDelay, setCountdownDelayState] = useState(3);
+	const [recordingQuality, setRecordingQualityState] = useState<RecordingQualityPreset>(
+		loadQualityPreset,
+	);
 	const mediaRecorder = useRef<MediaRecorder | null>(null);
 	const webcamRecorder = useRef<MediaRecorder | null>(null);
 	const stream = useRef<MediaStream | null>(null);
 	const screenStream = useRef<MediaStream | null>(null);
 	const microphoneStream = useRef<MediaStream | null>(null);
 	const webcamStream = useRef<MediaStream | null>(null);
+	const webcamStreamBorrowed = useRef(false); // true when webcamStream is the shared preview stream
 	const mixingContext = useRef<AudioContext | null>(null);
 	const chunks = useRef<Blob[]>([]);
 	const webcamChunks = useRef<Blob[]>([]);
@@ -494,7 +516,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			return true;
 		}
 
-		const screenPermission = await window.electronAPI.getScreenRecordingPermissionStatus();
+		let screenPermission = await window.electronAPI.getScreenRecordingPermissionStatus();
+
+		// If not yet determined, trigger the native macOS prompt before falling back to System Settings
+		if (screenPermission.success && screenPermission.status === "not-determined") {
+			screenPermission = await window.electronAPI.requestScreenRecordingPermission();
+		}
+
 		if (!screenPermission.success || screenPermission.status !== "granted") {
 			await window.electronAPI.openScreenRecordingPreferences();
 			alert(
@@ -542,6 +570,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		const highFrameRateBoost =
 			TARGET_FRAME_RATE >= HIGH_FRAME_RATE_THRESHOLD ? HIGH_FRAME_RATE_BOOST : 1;
 
+		if (pixels >= EIGHT_K_PIXELS) {
+			return Math.round(BITRATE_8K * highFrameRateBoost);
+		}
+
 		if (pixels >= FOUR_K_PIXELS) {
 			return Math.round(BITRATE_4K * highFrameRateBoost);
 		}
@@ -569,10 +601,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			microphoneStream.current = null;
 		}
 
-		if (webcamStream.current) {
+		if (!webcamStreamBorrowed.current && webcamStream.current) {
 			webcamStream.current.getTracks().forEach((track) => track.stop());
-			webcamStream.current = null;
 		}
+		webcamStreamBorrowed.current = false;
+		webcamStream.current = null;
 
 		if (mixingContext.current) {
 			mixingContext.current.close().catch(() => undefined);
@@ -958,21 +991,31 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		}
 
 		try {
-			webcamStream.current = await navigator.mediaDevices.getUserMedia({
-				video: webcamDeviceId
-					? {
-							deviceId: { exact: webcamDeviceId },
-							width: { ideal: WEBCAM_WIDTH },
-							height: { ideal: WEBCAM_HEIGHT },
-							frameRate: { ideal: WEBCAM_FRAME_RATE, max: WEBCAM_FRAME_RATE },
-						}
-					: {
-							width: { ideal: WEBCAM_WIDTH },
-							height: { ideal: WEBCAM_HEIGHT },
-							frameRate: { ideal: WEBCAM_FRAME_RATE, max: WEBCAM_FRAME_RATE },
-						},
-				audio: false,
-			});
+			// Re-use the live preview stream if available to avoid opening a second concurrent
+			// camera session (two simultaneous getUserMedia calls to the same device on macOS
+			// causes the recording stream to be starved and produce only a fraction-of-a-second file).
+			const previewStream = opts?.getWebcamPreviewStream?.() ?? null;
+			if (previewStream && previewStream.active && previewStream.getVideoTracks().length > 0) {
+				webcamStream.current = previewStream;
+				webcamStreamBorrowed.current = true;
+			} else {
+				webcamStreamBorrowed.current = false;
+				webcamStream.current = await navigator.mediaDevices.getUserMedia({
+					video: webcamDeviceId
+						? {
+								deviceId: { exact: webcamDeviceId },
+								width: { ideal: WEBCAM_WIDTH },
+								height: { ideal: WEBCAM_HEIGHT },
+								frameRate: { ideal: WEBCAM_FRAME_RATE, max: WEBCAM_FRAME_RATE },
+							}
+						: {
+								width: { ideal: WEBCAM_WIDTH },
+								height: { ideal: WEBCAM_HEIGHT },
+								frameRate: { ideal: WEBCAM_FRAME_RATE, max: WEBCAM_FRAME_RATE },
+							},
+					audio: false,
+				});
+			}
 
 			const mimeType = selectWebcamMimeType();
 			webcamChunks.current = [];
@@ -1033,10 +1076,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					webcamStopResolver.current = null;
 					webcamRecorder.current = null;
 					webcamStartTime.current = null;
-					if (webcamStream.current) {
+					// Only stop and release the stream if we opened it ourselves.
+					// If we borrowed the preview stream, the preview hook manages its lifetime.
+					if (!webcamStreamBorrowed.current && webcamStream.current) {
 						webcamStream.current.getTracks().forEach((track) => track.stop());
-						webcamStream.current = null;
 					}
+					webcamStreamBorrowed.current = false;
+					webcamStream.current = null;
 				}
 			};
 		} catch (error) {
@@ -1050,10 +1096,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			webcamRecorder.current = null;
 			webcamStartTime.current = null;
 			webcamTimeOffsetMs.current = 0;
-			if (webcamStream.current) {
+			if (!webcamStreamBorrowed.current && webcamStream.current) {
 				webcamStream.current.getTracks().forEach((track) => track.stop());
-				webcamStream.current = null;
 			}
+			webcamStreamBorrowed.current = false;
+			webcamStream.current = null;
 		}
 	}, [getRecordingDurationMs, selectWebcamMimeType, webcamDeviceId, webcamEnabled]);
 
@@ -1068,6 +1115,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 	const stopRecording = useRef(() => {
 		setPaused(false);
+		opts?.onRecordingStopped?.();
+		opts?.onRecordingWebcamStreamReady?.(null);
 		if (nativeScreenRecording.current) {
 			nativeScreenRecording.current = false;
 			setRecording(false);
@@ -1255,6 +1304,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		void window.electronAPI.setCountdownDelay(delay);
 	}, []);
 
+	const setRecordingQuality = useCallback((quality: RecordingQualityPreset) => {
+		setRecordingQualityState(quality);
+		saveQualityPreset(quality);
+	}, []);
+
 	useEffect(() => {
 		if (recordingPrefsLoaded.current) return;
 		recordingPrefsLoaded.current = true;
@@ -1403,6 +1457,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			recordingSessionTimestamp.current = Date.now();
 			resetRecordingClock(recordingSessionTimestamp.current);
 			await prepareWebcamRecorder();
+			if (webcamStream.current) {
+				opts?.onRecordingWebcamStreamReady?.(webcamStream.current);
+			}
 			const useNativeMacScreenCapture =
 				platform === "darwin" &&
 				(selectedSource.id?.startsWith("screen:") ||
@@ -1453,6 +1510,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					}
 				}
 
+				const qualityCfg = getQualityConfig(recordingQuality);
 				const nativeResult = await window.electronAPI.startNativeScreenRecording(
 					selectedSource,
 					{
@@ -1460,6 +1518,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 						capturesMicrophone: microphoneEnabled,
 						microphoneDeviceId,
 						microphoneLabel: micLabel,
+						fps: qualityCfg.fps,
 					},
 				);
 				if (!nativeResult.success) {
@@ -1494,6 +1553,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					const mainStartedAt = Date.now();
 					micFallbackStartDelayMs.current = null;
 					beginWebcamCapture();
+					opts?.onRecordingStarted?.();
 					nativeScreenRecording.current = true;
 					nativeWindowsRecording.current = useNativeWindowsCapture;
 					resetRecordingClock(mainStartedAt);
@@ -1617,14 +1677,22 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			let systemAudioIncluded = false;
 			const mediaDevices = navigator.mediaDevices as DesktopCaptureMediaDevices;
 			const useLinuxPortal = selectedSource.id === "screen:linux-portal";
+			// Apply quality preset: clamp to physical display resolution if smaller than preset
+			const qualityCfg = getQualityConfig(recordingQuality);
+			const physicalWidth = Math.round(window.screen.width * window.devicePixelRatio);
+			const physicalHeight = Math.round(window.screen.height * window.devicePixelRatio);
+			const captureWidth = Math.min(qualityCfg.width, Math.max(physicalWidth, DEFAULT_WIDTH));
+			const captureHeight = Math.min(qualityCfg.height, Math.max(physicalHeight, DEFAULT_HEIGHT));
 			const browserScreenVideoConstraints = {
 				mandatory: {
 					chromeMediaSource: CHROME_MEDIA_SOURCE,
 					chromeMediaSourceId: browserCaptureSource.id,
-					maxWidth: TARGET_WIDTH,
-					maxHeight: TARGET_HEIGHT,
-					maxFrameRate: TARGET_FRAME_RATE,
-					minFrameRate: MIN_FRAME_RATE,
+					minWidth: captureWidth,
+					maxWidth: qualityCfg.width,
+					minHeight: captureHeight,
+					maxHeight: qualityCfg.height,
+					maxFrameRate: qualityCfg.fps,
+					minFrameRate: Math.min(MIN_FRAME_RATE, qualityCfg.fps),
 					googCaptureCursor: browserCursorPolicy.streamCursor === "always",
 				},
 				cursor: browserCursorPolicy.streamCursor,
@@ -1903,6 +1971,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			};
 			const mainStartedAt = Date.now();
 			beginWebcamCapture();
+			opts?.onRecordingStarted?.();
 			resetRecordingClock(mainStartedAt);
 			webcamTimeOffsetMs.current =
 				webcamStartTime.current === null ? 0 : webcamStartTime.current - mainStartedAt;
@@ -2124,5 +2193,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		setWebcamDeviceId,
 		countdownDelay,
 		setCountdownDelay,
+		recordingQuality,
+		setRecordingQuality,
 	};
 }

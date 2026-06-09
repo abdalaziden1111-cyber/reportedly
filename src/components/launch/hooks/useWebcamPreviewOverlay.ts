@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { canShowFloatingWebcamPreview } from "../floatingWebcamPreview";
+import { loadWebcamShape, saveWebcamShape, type WebcamShape } from "../webcamShape";
 
 const WEBCAM_PREVIEW_DRAG_THRESHOLD = 6;
 const DEFAULT_WEBCAM_PREVIEW_OFFSET = { x: 0, y: 0 };
@@ -18,6 +19,7 @@ export function useWebcamPreviewOverlay({
 	hudOverlayMousePassthroughSupported: boolean | null;
 }) {
 	const [showFloatingWebcamPreview, setShowFloatingWebcamPreview] = useState(true);
+	const [webcamShape, setWebcamShapeState] = useState<WebcamShape>(loadWebcamShape);
 	const [webcamPreviewOffset, setWebcamPreviewOffset] = useState(DEFAULT_WEBCAM_PREVIEW_OFFSET);
 	const webcamPreviewOffsetRef = useRef(DEFAULT_WEBCAM_PREVIEW_OFFSET);
 	const webcamPreviewRef = useRef<HTMLVideoElement | null>(null);
@@ -121,22 +123,12 @@ export function useWebcamPreviewOverlay({
 
 			const latestDeltaX = pointer.clientX - latestDragState.startX;
 			const latestDeltaY = pointer.clientY - latestDragState.startY;
-			const viewportWidth = Math.max(window.innerWidth, window.screen?.width ?? 0);
-			const viewportHeight = Math.max(window.innerHeight, window.screen?.height ?? 0);
 			const unclampedLeft = latestDragState.initialLeft + latestDeltaX;
 			const unclampedTop = latestDragState.initialTop + latestDeltaY;
-			const clampedLeft = Math.min(
-				Math.max(0, unclampedLeft),
-				Math.max(0, viewportWidth - latestDragState.previewWidth),
-			);
-			const clampedTop = Math.min(
-				Math.max(0, unclampedTop),
-				Math.max(0, viewportHeight - latestDragState.previewHeight),
-			);
 
 			const nextOffset = {
-				x: latestDragState.originX + (clampedLeft - latestDragState.initialLeft),
-				y: latestDragState.originY + (clampedTop - latestDragState.initialTop),
+				x: latestDragState.originX + (unclampedLeft - latestDragState.initialLeft),
+				y: latestDragState.originY + (unclampedTop - latestDragState.initialTop),
 			};
 			webcamPreviewOffsetRef.current = nextOffset;
 			if (recordingWebcamPreviewContainerRef.current) {
@@ -268,9 +260,41 @@ export function useWebcamPreviewOverlay({
 		};
 	}, [attachPreviewStreamToNode, shouldStreamWebcamPreview, webcamDeviceId]);
 
+	const handleSetWebcamShape = useCallback((shape: WebcamShape) => {
+		setWebcamShapeState(shape);
+		saveWebcamShape(shape);
+	}, []);
+
+	/** Returns the active preview stream so the recorder can borrow it instead of opening a second camera stream. */
+	const getPreviewStream = useCallback((): MediaStream | null => previewStreamRef.current, []);
+
+	/**
+	 * Switch the recording webcam preview video element to display a different
+	 * MediaStream (e.g. the high-res recording stream). Pass `null` to detach.
+	 */
+	const updateRecordingWebcamStream = useCallback((stream: MediaStream | null) => {
+		const videoElement = recordingWebcamPreviewRef.current;
+		if (!videoElement) return;
+		if (stream) {
+			videoElement.srcObject = stream;
+			videoElement.play().catch(() => {
+				// Ignore autoplay interruptions
+			});
+		} else {
+			// Revert to the preview stream if available
+			const previewStream = previewStreamRef.current;
+			if (previewStream) {
+				videoElement.srcObject = previewStream;
+				videoElement.play().catch(() => {});
+			}
+		}
+	}, []);
+
 	return {
 		showFloatingWebcamPreview,
 		setShowFloatingWebcamPreview,
+		webcamShape,
+		handleSetWebcamShape,
 		webcamPreviewOffset,
 		recordingWebcamPreviewContainerRef,
 		isWebcamPreviewDraggingRef,
@@ -281,5 +305,7 @@ export function useWebcamPreviewOverlay({
 		setWebcamPreviewNode,
 		setRecordingWebcamPreviewNode,
 		showRecordingWebcamPreview,
+		getPreviewStream,
+		updateRecordingWebcamStream,
 	};
 }

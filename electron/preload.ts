@@ -498,6 +498,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			capturesMicrophone?: boolean;
 			microphoneDeviceId?: string;
 			microphoneLabel?: string;
+			fps?: number;
 		},
 	) => {
 		return ipcRenderer.invoke("start-native-screen-recording", source, options);
@@ -623,6 +624,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	getScreenRecordingPermissionStatus: () => {
 		return ipcRenderer.invoke("get-screen-recording-permission-status");
+	},
+	requestScreenRecordingPermission: () => {
+		return ipcRenderer.invoke("request-screen-recording-permission");
 	},
 	openScreenRecordingPreferences: () => {
 		return ipcRenderer.invoke("open-screen-recording-preferences");

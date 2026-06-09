@@ -260,10 +260,7 @@
 	position: fixed;
 	right: 32px;
 	bottom: 120px;
-	height: 288px;
-	width: 288px;
 	overflow: hidden;
-	border-radius: 24px;
 	background: var(--launch-surface);
 	border: 1px solid var(--launch-border-strong);
 	box-shadow: var(--launch-bar-shadow);

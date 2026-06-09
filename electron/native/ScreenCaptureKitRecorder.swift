@@ -16,7 +16,7 @@ struct CaptureConfig: Codable {
 	let microphoneOutputPath: String?
 }
 
-let targetCaptureFPS = 60
+let targetCaptureFPS = 120
 let maxInlineAudioTailExtension = CMTime(seconds: 2.0, preferredTimescale: 600)
 
 final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
@@ -165,6 +165,16 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		outputSettings[AVVideoWidthKey] = outputWidth
 		outputSettings[AVVideoHeightKey] = outputHeight
 
+		// Override compression properties for ultra-high quality
+		let pixels = outputWidth * outputHeight
+		let fourKPixels = 3840 * 2160
+		let targetBitrate: Int = pixels >= fourKPixels ? 80_000_000 : 50_000_000
+		var compressionProps = outputSettings[AVVideoCompressionPropertiesKey] as? [String: Any] ?? [:]
+		compressionProps[AVVideoAverageBitRateKey] = targetBitrate
+		compressionProps[AVVideoMaxKeyFrameIntervalKey] = requestedFPS * 5
+		compressionProps[AVVideoExpectedSourceFrameRateKey] = requestedFPS
+		outputSettings[AVVideoCompressionPropertiesKey] = compressionProps
+
 		let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
 		videoInput.expectsMediaDataInRealTime = true
 
@@ -178,7 +188,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		// Add inline audio track directly to the video so the .mp4 always contains audio.
 		// This eliminates the dependency on the post-recording ffmpeg mux step.
 		if capturesSystemAudio || capturesMicrophone {
-			let inlineAudio = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.audioOutputSettings(bitRate: 192_000))
+			let inlineAudio = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.audioOutputSettings(bitRate: 320_000))
 			inlineAudio.expectsMediaDataInRealTime = true
 			if assetWriter.canAdd(inlineAudio) {
 				assetWriter.add(inlineAudio)

@@ -8,6 +8,8 @@ import {
 	SunIcon,
 	MoonIcon,
 	DesktopIcon,
+	SpeakerHighIcon,
+	SpeakerSlashIcon,
 } from "@phosphor-icons/react";
 import type { ReactElement } from "react";
 import { useI18n } from "@/contexts/I18nContext";
@@ -44,6 +46,9 @@ export function MorePopover({
 	showDevUpdatePreview,
 	onPreviewUpdateUi,
 	appVersion,
+	clickVolume,
+	onSetClickVolume,
+	onPlayClickPreview,
 }: {
 	trigger: ReactElement;
 	supportsHudCaptureProtection: boolean;
@@ -55,6 +60,9 @@ export function MorePopover({
 	showDevUpdatePreview: boolean;
 	onPreviewUpdateUi: () => void;
 	appVersion: string | null;
+	clickVolume: number;
+	onSetClickVolume: (v: number) => void;
+	onPlayClickPreview: () => void;
 }) {
 	const t = useScopedT("launch");
 	const { locale, setLocale } = useI18n();
@@ -173,6 +181,30 @@ export function MorePopover({
 					{LOCALE_LABELS[code] ?? code}
 				</DropdownItem>
 			))}
+			<div className={styles.ddLabel} style={{ marginTop: 4 }}>
+				Click Sound
+			</div>
+			<div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px" }}>
+				{clickVolume > 0 ? <SpeakerHighIcon size={16} /> : <SpeakerSlashIcon size={16} />}
+				<input
+					type="range"
+					min="0"
+					max="1"
+					step="0.05"
+					value={clickVolume}
+					onChange={(e) => {
+						const v = parseFloat(e.target.value);
+						onSetClickVolume(v);
+					}}
+					onMouseUp={() => {
+						onPlayClickPreview();
+					}}
+					style={{ flex: 1, accentColor: "var(--launch-accent, #6366f1)", cursor: "pointer" }}
+				/>
+				<span style={{ fontSize: 11, minWidth: 32, textAlign: "right", color: "var(--launch-text-muted)" }}>
+					{Math.round(clickVolume * 100)}%
+				</span>
+			</div>
 			{appVersion && (
 				<div
 					style={{

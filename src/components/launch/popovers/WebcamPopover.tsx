@@ -9,6 +9,7 @@ import { DropdownItem, HudPopover } from "./PopoverScaffold";
 import { useLaunchPopoverCoordinator } from "./LaunchPopoverCoordinator";
 import type { DeviceOption } from "./launchPopoverTypes";
 import type { ReactElement } from "react";
+import { WEBCAM_SHAPE_CONFIGS, type WebcamShape } from "../webcamShape";
 
 const POPOVER_ID = "webcam";
 
@@ -26,6 +27,8 @@ export function WebcamPopover({
 	webcamDeviceId,
 	selectedVideoDeviceId,
 	onSelectVideoDevice,
+	webcamShape,
+	onSetWebcamShape,
 }: {
 	trigger: ReactElement;
 	disabled?: boolean;
@@ -40,6 +43,8 @@ export function WebcamPopover({
 	webcamDeviceId?: string;
 	selectedVideoDeviceId?: string;
 	onSelectVideoDevice: (deviceId: string) => void;
+	webcamShape: WebcamShape;
+	onSetWebcamShape: (shape: WebcamShape) => void;
 }) {
 	const t = useScopedT("launch");
 	const { isOpen, requestOpen, requestClose } = useLaunchPopoverCoordinator();
@@ -123,6 +128,25 @@ export function WebcamPopover({
 			))}
 			{videoDevices.length === 0 && (
 				<div className="text-center text-xs text-[var(--launch-text-muted)] py-4">{t("recording.noWebcamsFound")}</div>
+			)}
+			{webcamEnabled && (
+				<>
+					<div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--launch-label)]" style={{ marginTop: 4 }}>
+						Shape
+					</div>
+					{WEBCAM_SHAPE_CONFIGS.map((cfg) => (
+						<DropdownItem
+							key={cfg.id}
+							icon={<span style={{ fontSize: 13 }}>{cfg.emoji}</span>}
+							selected={webcamShape === cfg.id}
+							onClick={() => {
+								onSetWebcamShape(cfg.id);
+							}}
+						>
+							{cfg.label}
+						</DropdownItem>
+					))}
+				</>
 			)}
 		</HudPopover>
 	);

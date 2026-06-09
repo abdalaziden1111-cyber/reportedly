@@ -453,7 +453,7 @@ export function registerRecordingHandlers(
 
 					const config: Record<string, unknown> = {
 						outputPath: tempVideoPath,
-						fps: 60,
+						fps: 120,
 					};
 
 					if (captureTarget.kind === "invalid-window") {
@@ -483,10 +483,18 @@ export function registerRecordingHandlers(
 							config.displayId = captureTarget.displayId;
 						}
 						
-						config.displayX = Math.round(captureTarget.bounds.x);
-						config.displayY = Math.round(captureTarget.bounds.y);
-						config.displayW = Math.round(captureTarget.bounds.width);
-						config.displayH = Math.round(captureTarget.bounds.height);
+						const captureDisplay = getScreen()
+							.getAllDisplays()
+							.find(
+								(d) =>
+									Math.round(d.bounds.x) === Math.round(captureTarget.bounds.x) &&
+									Math.round(d.bounds.y) === Math.round(captureTarget.bounds.y),
+							);
+						const sf = captureDisplay?.scaleFactor ?? 1;
+						config.displayX = Math.round(captureTarget.bounds.x * sf);
+						config.displayY = Math.round(captureTarget.bounds.y * sf);
+						config.displayW = Math.round(captureTarget.bounds.width * sf);
+						config.displayH = Math.round(captureTarget.bounds.height * sf);
 					}
 
 					if (options?.capturesSystemAudio) {
@@ -711,8 +719,10 @@ export function registerRecordingHandlers(
 				const microphoneOutputPath = capturesMicrophone
 					? path.join(recordingsDir, `recording-${timestamp}.mic.m4a`)
 					: null;
+				const requestedFps =
+					typeof options?.fps === "number" && options.fps > 0 ? options.fps : 120;
 				const config: Record<string, unknown> = {
-					fps: 60,
+					fps: requestedFps,
 					outputPath,
 					capturesSystemAudio,
 					capturesMicrophone,

@@ -234,6 +234,7 @@ interface Window {
 				capturesMicrophone?: boolean;
 				microphoneDeviceId?: string;
 				microphoneLabel?: string;
+				fps?: number;
 			},
 		) => Promise<{
 			success: boolean;
@@ -605,6 +606,11 @@ interface Window {
 			error?: string;
 		}>;
 		getScreenRecordingPermissionStatus: () => Promise<{
+			success: boolean;
+			status: string;
+			error?: string;
+		}>;
+		requestScreenRecordingPermission: () => Promise<{
 			success: boolean;
 			status: string;
 			error?: string;
